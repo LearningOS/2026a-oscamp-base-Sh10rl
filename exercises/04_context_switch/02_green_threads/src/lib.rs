@@ -137,7 +137,23 @@ impl Scheduler {
     ///    `sp` must be 16-byte aligned (e.g. `(stack_top - 16) & !15` to leave headroom).
     /// 3. Push a `GreenThread` with this context, state `Ready`, and `entry` stored for the wrapper to call.
     pub fn spawn(&mut self, entry: extern "C" fn()) {
-        todo!("alloc stack, init ctx with ra=thread_wrapper and aligned sp, push GreenThread(Ready, entry)")
+        // 分配栈
+        let stack = vec![0u8; STACK_SIZE]; // 128 KB
+        let stack_top = stack.as_ptr() as usize + STACK_SIZE;
+
+        // set up the context, ra = thread_wrapper， sp = (stack_top - 16) & !15
+        let ctx = TaskContext {
+            sp: ((stack_top - 16) & !15) as u64, // 让 sp 指向 Vec 合法内存
+            ra: thread_wrapper as *const () as u64,
+            ..Default::default() // default(0) 创建了默认的TaskContext实例，标准库给基础类型写了默认值，..的右侧提供了TaskContext的默认值，默认值会写到..左侧没有写过的字段里
+        };
+
+        self.threads.push(GreenThread {
+            ctx,
+            state: ThreadState::Ready,
+            _stack: Some(stack),
+            entry: Some(entry),
+        });
     }
 
     /// Run the scheduler until all threads (except the main one) are `Finished`.
@@ -146,12 +162,79 @@ impl Scheduler {
     /// 2. Loop: if all threads in `threads[1..]` are `Finished`, break; otherwise call `schedule_next()` (which may switch away and later return).
     /// 3. Clear `SCHEDULER` when done.
     pub fn run(&mut self) {
-        todo!("set SCHEDULER to self, loop until threads[1..] all Finished, call schedule_next, then clear SCHEDULER")
+        // set SCHEDULER mutable pointer
+        unsafe { SCHEDULER = self as *mut Scheduler };
+
+        while self.threads[1..]
+            .iter()
+            .any(|t| t.state != ThreadState::Finished) // not finished -> Ready or Running
+        {
+            self.schedule_next();
+        }
+
+        // clear SCHEDULER pointer
+        unsafe { SCHEDULER = std::ptr::null_mut() };
     }
 
     /// Find the next ready thread (starting from `current + 1` round-robin), mark current as `Ready` (if not `Finished`), mark next as `Running`, set `CURRENT_THREAD_ENTRY` if the next thread has an entry, then switch to it.
     fn schedule_next(&mut self) {
-        todo!("round-robin find next Ready, set current Ready (if not Finished), next Running, CURRENT_THREAD_ENTRY, then switch_context")
+        let len = self.threads.len();
+        let cur = self.current;
+
+        /*
+        let mut next = None;
+        for i in 1..=len {
+            let idx = (cur + i) % len;
+            if self.threads[idx].state == ThreadState::Ready {
+                next = Some(idx);
+                break;
+            }
+        }
+        let Some(next) = next else {
+            return;
+        };
+         */
+
+        let next = match (1..len)
+            .map(|i| (cur + i) % len)
+            .find(|&i| self.threads[i].state == ThreadState::Ready) // &解开引用，因为[i]不接受引用
+        { // 从 cur 开始遍历一圈回来，走过整个threads，找到第一个state == ThreadState::Ready的线程索引给next
+            Some(i) => i,
+            None => return, // 若全都不是Ready，直接return
+        };
+
+        if self.threads[cur].state != ThreadState::Finished { // 当前（上一个）线程如果不是Finished就是Running
+            self.threads[cur].state = ThreadState::Ready; // threads[cur].state: Running -> Ready
+        }
+        self.threads[next].state = ThreadState::Running; // 整个threads只能有一个Running的线程
+        self.current = next;
+
+        if let Some(entry) = self.threads[next].entry.take() { // entry的值取出来
+            unsafe { CURRENT_THREAD_ENTRY = Some(entry) };
+        }
+
+        // *结构体本体*不能直接转指针 (some_struct_instance as *mut TaskContext)，需使用 as_mut_ptr() 或者 as_ptr()
+        // 或者不太优雅的写法：&mut self.threads[cur].ctx as *mut TaskContext
+        let old: *mut TaskContext = self.threads[cur].ctx.as_mut_ptr();
+        let new = self.threads[next].ctx.as_ptr();
+        /*
+        编译器不知道next和cur是不是相等，所以一刀切报错:
+        switch_context(&mut self.threads[cur].ctx, &self.threads[next].ctx);
+        let old = self.threads[cur].ctx.as_mut_ptr(); // 可变借用drop
+        let new = self.threads[next].ctx.as_ptr();    // 只读借用drop
+        unsafe { switch_context(&mut *old, &*new) };  // 从地址还原两个引用，跳过数组冲突检查，即编译器不管了
+
+        例如结构体不同字段的不同类型的借用，编译就通过:
+        struct Pair {
+            a: i32,
+            b: i32,
+        }
+
+        let mut p = Pair { a: 1, b: 2 };
+        let r1 = &mut p.a;
+        let r2 = &p.b;
+         */
+        unsafe { switch_context(&mut *old, &*new) };
     }
 }
 
