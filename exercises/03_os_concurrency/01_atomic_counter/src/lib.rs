@@ -30,12 +30,12 @@ impl AtomicCounter {
 
     /// Atomically decrements by 1, returns the value **before** decrement.
     pub fn decrement(&self) -> u64 {
-        self.value.fetch_sub(1, Ordering::Relaxed) // 只保证fetch_sub完整执行，前后步骤依旧乱序
+        self.value.fetch_sub(1, Ordering::Relaxed)
     }
 
     /// Gets the current value.
     pub fn get(&self) -> u64 {
-        self.value.load(Ordering::Relaxed) // 只保证load完整执行，前后的无关操作依旧乱序
+        self.value.load(Ordering::Relaxed)
         /* e.g.
         x = 1;                                              // 无关操作，可能被重排到 fetch_add 后面
         let old = self.value.fetch_add(1, Ordering::Relaxed);
@@ -50,8 +50,7 @@ impl AtomicCounter {
     ///
     /// Hint: use `compare_exchange` with success ordering `Ordering::AcqRel` and failure ordering `Ordering::Acquire`
     pub fn compare_and_swap(&self, expected: u64, new_val: u64) -> Result<u64, u64> {
-        // TODO
-        todo!()
+        self.value.compare_exchange(expected, new_val, Ordering::AcqRel, Ordering::Acquire)
     }
 
     /// Multiply the value atomically using a CAS loop.
@@ -65,7 +64,14 @@ impl AtomicCounter {
         //     let new = current * multiplier;
         //     match self.compare_and_swap(current, new) { ... }
         // }
-        todo!()
+        let mut current = self.get();
+        loop {
+            let new = current * multiplier;
+            match self.compare_and_swap(current, new) {
+                Ok(_) => return current,
+                Err(actual) => current = actual,
+            }
+        }
     }
 }
 

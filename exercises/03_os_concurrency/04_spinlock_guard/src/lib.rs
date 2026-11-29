@@ -40,8 +40,16 @@ impl<T> SpinLock<T> {
     /// TODO: Spin-wait to acquire lock (compare_exchange), return SpinGuard on success.
     pub fn lock(&self) -> SpinGuard<'_, T> {
         // TODO: Spin-wait to acquire lock
+        while self
+            .locked
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            std::hint::spin_loop();
+        }
         // TODO: Return SpinGuard { lock: self }
-        todo!()
+        // SpinGuard holds a reference to the SpinLock, ensuring the lock is held while the guard exists
+        SpinGuard { lock: self }
     }
 }
 
@@ -51,7 +59,8 @@ impl<T> Deref for SpinGuard<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        todo!()
+        // Spinguard -> SpinLock -> UnsafeCell -> T
+        unsafe { &*self.lock.data.get() } // 指向T的裸指针
     }
 }
 
@@ -59,7 +68,10 @@ impl<T> Deref for SpinGuard<'_, T> {
 // Return &mut T
 impl<T> DerefMut for SpinGuard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
-        todo!()
+        // SpinGuard -> SpinLock -> UnsafeCell -> T
+        // 要考虑写安全问题，线程内只能有拿到一个T的可变引用
+        // 线程内部要拿到T的可变引用必须调用该函数，其接收SpinGuard的可变引用，由于rust读写互斥，所以线程内部不会把T写坏
+        unsafe { &mut *self.lock.data.get() } // 指向T的裸指针，函数返回T的可变引用
     }
 }
 
@@ -67,7 +79,27 @@ impl<T> DerefMut for SpinGuard<'_, T> {
 // Set lock.locked to false (Release ordering)
 impl<T> Drop for SpinGuard<'_, T> {
     fn drop(&mut self) {
-        todo!()
+        // Release：保证临界区内对 data 的写入都在 locked = false 之前完成，下一个 Acquire 拿锁的核能看到
+        // panic 时栈展开也会调用 drop，所以锁一定会被释放
+        self.lock.locked.store(false, Ordering::Release);
+
+        /* 栈展开
+        fn step2(lock2: &SpinLock<i32>) {
+            let guard2 = lock2.lock(); // 拿到锁 2
+            panic!("出错了");          // 这里崩溃，后面的代码全部跳过
+        }
+
+        fn step1(lock1: &SpinLock<i32>, lock2: &SpinLock<i32>) {
+            let guard1 = lock1.lock(); // 拿到锁 1
+            step2(lock2);
+        }
+        ---
+        step2 发生 panic! 后，栈展开按下面三步执行：
+        1. 停在 step2，自动调用 guard2.drop() 释放锁 2，退出 step2。
+        2. 退回 step1，自动调用 guard1.drop() 释放锁 1，退出 step1。
+        3. 继续往回退，直到当前线程彻底结束。
+        因为每一层的 drop() 都被老老实实执行了一遍，锁也就跟着释放了，其他线程还能继续拿锁干活。
+         */
     }
 }
 
