@@ -73,7 +73,12 @@ pub fn multi_producer(n_producers: usize) -> Vec<String> {
     while let Ok(message) = rx.recv() { // Result 是 Err 就 跳出，是 Ok 就进入循环体
         messages.push(message);
     }
+    for handle in handles {
+        handle.join().unwrap();
+    }
 
+    // threads finish in arbitrary order; sort for a deterministic result
+    messages.sort();
     messages
 }
 

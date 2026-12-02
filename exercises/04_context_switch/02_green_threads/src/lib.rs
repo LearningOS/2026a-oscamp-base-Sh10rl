@@ -145,7 +145,7 @@ impl Scheduler {
         let ctx = TaskContext {
             sp: ((stack_top - 16) & !15) as u64, // 让 sp 指向 Vec 合法内存
             ra: thread_wrapper as *const () as u64,
-            ..Default::default() // default(0) 创建了默认的TaskContext实例，标准库给基础类型写了默认值，..的右侧提供了TaskContext的默认值，默认值会写到..左侧没有写过的字段里
+            ..Default::default() // default() 创建了默认的TaskContext实例，标准库给基础类型写了默认值，..的右侧提供了TaskContext的默认值，默认值会写到..左侧没有写过的字段里
         };
 
         self.threads.push(GreenThread {

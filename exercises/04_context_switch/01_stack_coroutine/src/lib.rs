@@ -77,7 +77,7 @@ impl TaskContext {
 #[unsafe(naked)]
 pub unsafe extern "C" fn switch_context(_old: &mut TaskContext, _new: &TaskContext) {
     naked_asm!(
-        // 1. 把当前的 callee-saved 寄存器存进 old；其余寄存器是 caller-saved，编译器在调用 switch_context 之前已经自己保存好了
+        // 1. 把当前的 callee-saved 寄存器存进 old
         "sd sp, 0(a0)",
         "sd ra, 8(a0)",
         "sd s0, 16(a0)",
@@ -92,7 +92,7 @@ pub unsafe extern "C" fn switch_context(_old: &mut TaskContext, _new: &TaskConte
         "sd s9, 88(a0)",
         "sd s10, 96(a0)",
         "sd s11, 104(a0)",
-        // 2. 从 new 恢复：换上新任务的栈（sp）、返回地址（ra）和 s0–s11
+        // 2. 从 new 恢复 sp、ra 和 s0–s11
         "ld sp, 0(a1)",
         "ld ra, 8(a1)",
         "ld s0, 16(a1)",
@@ -110,8 +110,7 @@ pub unsafe extern "C" fn switch_context(_old: &mut TaskContext, _new: &TaskConte
         // 3. 清零 a0/a1，不把两个上下文的地址泄露给新任务
         "li a0, 0",
         "li a1, 0",
-        // 4. ret = jalr zero, 0(ra)：跳到 new.ra
-        //    第一次切到某个任务时 ra 是 init 设的 entry；之后是它上次调用 switch_context 的返回地址
+        // 4. ret 跳到 new.ra：第一次是 entry，之后是上次调用 switch_context 的返回地址
         "ret",
     );
 }
